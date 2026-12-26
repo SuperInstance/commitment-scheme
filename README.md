@@ -18,7 +18,7 @@ Evaluation proofs for polynomials are **not supported**.
 ## Install
 
 ```sh
-cargo add si-commitment-scheme curve25519-dalek
+cargo add si-commitment-scheme curve25519-dalek@4
 ```
 
 ## Usage
