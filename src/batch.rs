@@ -1,10 +1,11 @@
 //! Batch opening and verification of commitments.
 //!
-//! Efficiently open and verify multiple Pedersen commitments at once.
+//! Open and verify multiple Pedersen commitments at once.
 
 use crate::pedersen::{PedersenCommitment, PedersenOpening, PedersenParams};
+use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
-use rand::rngs::OsRng;
+use sha2::{Digest, Sha512};
 
 /// A batch of commitment openings.
 #[derive(Debug, Clone)]
@@ -25,7 +26,10 @@ impl BatchCommitment {
             commitments.push(c);
             openings.push(o);
         }
-        BatchCommitment { commitments, openings }
+        BatchCommitment {
+            commitments,
+            openings,
+        }
     }
 
     /// Create a batch of commitments to u64 values.
@@ -34,15 +38,15 @@ impl BatchCommitment {
         Self::commit_batch(params, &scalars)
     }
 
-    /// Verify all openings in the batch.
+    /// Verify all openings. An empty batch proves nothing and gives `false`.
     pub fn verify_all(&self, params: &PedersenParams) -> bool {
-        if self.commitments.len() != self.openings.len() {
-            return false;
-        }
-        self.commitments
-            .iter()
-            .zip(&self.openings)
-            .all(|(c, o)| PedersenCommitment::verify(params, o, c))
+        !self.commitments.is_empty()
+            && self.commitments.len() == self.openings.len()
+            && self
+                .commitments
+                .iter()
+                .zip(&self.openings)
+                .all(|(c, o)| PedersenCommitment::verify(params, o, c))
     }
 
     /// Number of commitments in the batch.
@@ -55,32 +59,59 @@ impl BatchCommitment {
         self.commitments.is_empty()
     }
 
-    /// Aggregate all commitments using random linear combination.
-    /// Returns (aggregated_commitment, aggregated_opening).
-    pub fn aggregate(&self) -> (PedersenCommitment, PedersenOpening) {
-        assert!(!self.commitments.is_empty());
-        let mut agg_point = self.commitments[0].point;
-        let mut agg_value = self.openings[0].value;
-        let mut agg_randomness = self.openings[0].randomness;
-
-        for i in 1..self.commitments.len() {
-            let challenge = Scalar::random(&mut OsRng);
-            agg_point += challenge * self.commitments[i].point;
-            agg_value += challenge * self.openings[i].value;
-            agg_randomness += challenge * self.openings[i].randomness;
+    /// One commitment and opening standing for the whole batch, weighted as
+    /// in [`combine`]. `None` if the batch is empty or uneven.
+    pub fn aggregate(&self) -> Option<(PedersenCommitment, PedersenOpening)> {
+        if self.commitments.len() != self.openings.len() {
+            return None;
         }
-
-        (
-            PedersenCommitment {
-                point: agg_point,
-                compressed: agg_point.compress(),
-            },
-            PedersenOpening {
-                value: agg_value,
-                randomness: agg_randomness,
-            },
-        )
+        let sum = combine(&self.commitments)?;
+        let (mut value, mut randomness) = (Scalar::ZERO, Scalar::ZERO);
+        for (w, o) in weights(&self.commitments).iter().zip(&self.openings) {
+            value += w * o.value;
+            randomness += w * o.randomness;
+        }
+        Some((sum, PedersenOpening { value, randomness }))
     }
+}
+
+/// Weights hashed from all the commitments, so a verifier can recompute them.
+fn weights(commitments: &[PedersenCommitment]) -> Vec<Scalar> {
+    let mut all = Sha512::new();
+    all.update(b"si-commitment-scheme/batch/v1");
+    all.update((commitments.len() as u64).to_le_bytes());
+    for c in commitments {
+        all.update(c.point.compress().as_bytes());
+    }
+    let seed = all.finalize();
+    (0..commitments.len() as u64)
+        .map(|i| {
+            let mut wide = [0u8; 64];
+            wide.copy_from_slice(
+                &Sha512::new()
+                    .chain_update(seed)
+                    .chain_update(i.to_le_bytes())
+                    .finalize(),
+            );
+            Scalar::from_bytes_mod_order_wide(&wide)
+        })
+        .collect()
+}
+
+/// The weighted sum of the commitments; `None` if there are none.
+pub fn combine(commitments: &[PedersenCommitment]) -> Option<PedersenCommitment> {
+    if commitments.is_empty() {
+        return None;
+    }
+    let point: RistrettoPoint = weights(commitments)
+        .iter()
+        .zip(commitments)
+        .map(|(w, c)| w * c.point)
+        .sum();
+    Some(PedersenCommitment {
+        point,
+        compressed: point.compress(),
+    })
 }
 
 #[cfg(test)]
@@ -115,7 +146,11 @@ mod tests {
     fn batch_aggregate_verifies() {
         let params = PedersenParams::default();
         let batch = BatchCommitment::commit_batch_u64(&params, &[10, 20, 30]);
-        let (agg_comm, agg_open) = batch.aggregate();
+        let (agg_comm, agg_open) = batch.aggregate().unwrap();
+        assert_eq!(combine(&batch.commitments), Some(agg_comm.clone()));
+        assert!(BatchCommitment::commit_batch_u64(&params, &[])
+            .aggregate()
+            .is_none());
         assert!(PedersenCommitment::verify(&params, &agg_open, &agg_comm));
     }
 }
