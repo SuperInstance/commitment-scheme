@@ -1,14 +1,15 @@
 [package]
 name = "si-commitment-scheme"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Pedersen commitments, Blake3-based polynomial commitments, batch opening/verification with binding and hiding properties"
-license = "MIT OR Apache-2.0"
+description = "Pedersen and salted hash commitments, for learning (not audited)"
+license = "MIT"
 authors = ["SuperInstance"]
 repository = "https://github.com/SuperInstance/commitment-scheme"
 keywords = ["commitment", "pedersen", "polynomial", "cryptography", "zero-knowledge"]
 categories = ["cryptography", "algorithms"]
 readme = "README.md"
+exclude = ["AGENT.md", "CLAUDE.md", "memory/", ".github/"]
 
 [dependencies]
 sha2 = "0.10"

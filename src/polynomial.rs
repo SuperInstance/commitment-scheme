@@ -1,12 +1,14 @@
-//! Blake3-based polynomial commitments.
+//! A salted hash commitment to a polynomial.
 //!
-//! A simple polynomial commitment scheme using Blake3 to commit to
-//! coefficient vectors, with evaluation proofs.
+//! The commitment is opened by revealing the whole polynomial and the salt.
+//! Proving a single evaluation without revealing the polynomial is **not
+//! supported**.
 
-use blake3::Hasher;
-use std::vec::Vec;
+use rand::rngs::OsRng;
+use rand::RngCore;
+use std::fmt;
 
-/// A polynomial represented by its coefficients (degree d has d+1 coefficients).
+/// A polynomial over `u64`, coefficients from the lowest degree up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Polynomial {
     /// Coefficients from lowest degree to highest.
@@ -14,37 +16,29 @@ pub struct Polynomial {
 }
 
 impl Polynomial {
-    /// Create a new polynomial from coefficients.
+    /// Create a polynomial from coefficients.
     pub fn new(coeffs: Vec<u64>) -> Self {
         Self { coeffs }
     }
 
-    /// Create the zero polynomial.
+    /// The zero polynomial.
     pub fn zero() -> Self {
         Self { coeffs: vec![0] }
     }
 
-    /// Evaluate the polynomial at a given point.
-    pub fn evaluate(&self, x: u64) -> u64 {
-        let mut result = 0u64;
-        let mut power = 1u64;
-        for &coeff in &self.coeffs {
-            result = result.wrapping_add(coeff.wrapping_mul(power));
-            power = power.wrapping_mul(x);
-        }
-        result
+    /// The value at `x`, or `None` if it does not fit in a `u64`.
+    pub fn evaluate(&self, x: u64) -> Option<u64> {
+        // Horner's rule. Terms are not negative, so no overflow on the way
+        // can be undone later.
+        self.coeffs
+            .iter()
+            .rev()
+            .try_fold(0u64, |acc, &c| acc.checked_mul(x)?.checked_add(c))
     }
 
     /// Degree of the polynomial.
     pub fn degree(&self) -> usize {
-        if self.coeffs.is_empty() {
-            return 0;
-        }
-        let mut deg = self.coeffs.len() - 1;
-        while deg > 0 && self.coeffs[deg] == 0 {
-            deg -= 1;
-        }
-        deg
+        self.coeffs.iter().rposition(|&c| c != 0).unwrap_or(0)
     }
 
     /// Number of coefficients.
@@ -52,64 +46,57 @@ impl Polynomial {
         self.coeffs.len()
     }
 
-    /// Whether the polynomial is empty.
+    /// Whether there are no coefficients.
     pub fn is_empty(&self) -> bool {
         self.coeffs.is_empty()
     }
 }
 
-/// A Blake3-based polynomial commitment.
-#[derive(Debug, Clone)]
+/// The operating system gave no random bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RandomnessError;
+
+impl fmt::Display for RandomnessError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("no randomness from the operating system")
+    }
+}
+
+impl std::error::Error for RandomnessError {}
+
+/// A BLAKE3 commitment to a polynomial.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolynomialCommitment {
-    /// The commitment hash (32 bytes).
+    /// The commitment hash.
     pub hash: [u8; 32],
 }
 
-impl PolynomialCommitment {
-    /// Commit to a polynomial by hashing its coefficients.
-    pub fn commit(poly: &Polynomial) -> Self {
-        let mut hasher = Hasher::new();
-        for &coeff in &poly.coeffs {
-            hasher.update(&coeff.to_le_bytes());
-        }
-        let hash = *hasher.finalize().as_bytes();
-        Self { hash }
+fn digest(poly: &Polynomial, salt: &[u8; 32]) -> blake3::Hash {
+    let mut hasher = blake3::Hasher::new_derive_key("si-commitment-scheme 0.2 polynomial");
+    hasher.update(salt);
+    hasher.update(&(poly.coeffs.len() as u64).to_le_bytes());
+    for coeff in &poly.coeffs {
+        hasher.update(&coeff.to_le_bytes());
     }
-
-    /// Create an evaluation proof: hash of (commitment, x, y).
-    pub fn create_eval_proof(&self, x: u64, y: u64) -> EvalProof {
-        let mut hasher = Hasher::new();
-        hasher.update(&self.hash);
-        hasher.update(&x.to_le_bytes());
-        hasher.update(&y.to_le_bytes());
-        let proof_hash = *hasher.finalize().as_bytes();
-        EvalProof {
-            x,
-            y,
-            proof: proof_hash,
-        }
-    }
-
-    /// Verify an evaluation proof.
-    pub fn verify_eval(&self, proof: &EvalProof, poly: &Polynomial) -> bool {
-        let expected_y = poly.evaluate(proof.x);
-        if expected_y != proof.y {
-            return false;
-        }
-        let expected_proof = self.create_eval_proof(proof.x, proof.y);
-        expected_proof.proof == proof.proof
-    }
+    hasher.finalize()
 }
 
-/// An evaluation proof for a polynomial commitment.
-#[derive(Debug, Clone)]
-pub struct EvalProof {
-    /// The evaluation point.
-    pub x: u64,
-    /// The claimed evaluation result.
-    pub y: u64,
-    /// The proof hash.
-    pub proof: [u8; 32],
+impl PolynomialCommitment {
+    /// Commit with a fresh random salt. Keep the salt secret until opening.
+    pub fn commit(poly: &Polynomial) -> Result<(Self, [u8; 32]), RandomnessError> {
+        let mut salt = [0u8; 32];
+        OsRng
+            .try_fill_bytes(&mut salt)
+            .map_err(|_| RandomnessError)?;
+        let hash = *digest(poly, &salt).as_bytes();
+        Ok((Self { hash }, salt))
+    }
+
+    /// Whether `poly` and `salt` open this commitment.
+    pub fn verify(&self, poly: &Polynomial, salt: &[u8; 32]) -> bool {
+        // blake3::Hash equality runs in constant time.
+        digest(poly, salt) == blake3::Hash::from(self.hash)
+    }
 }
 
 #[cfg(test)]
@@ -117,53 +104,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn polynomial_evaluation() {
+    fn evaluation() {
         // p(x) = 3 + 2x + x^2
         let poly = Polynomial::new(vec![3, 2, 1]);
-        assert_eq!(poly.evaluate(0), 3);
-        assert_eq!(poly.evaluate(1), 6);
-        assert_eq!(poly.evaluate(2), 11);
-    }
-
-    #[test]
-    fn polynomial_degree() {
-        let poly = Polynomial::new(vec![3, 2, 1]);
+        for x in 0..100 {
+            assert_eq!(poly.evaluate(x), Some(3 + 2 * x + x * x));
+        }
+        assert_eq!(poly.evaluate(u64::MAX), None);
         assert_eq!(poly.degree(), 2);
-        let zero = Polynomial::zero();
-        assert_eq!(zero.degree(), 0);
+        assert_eq!(Polynomial::zero().degree(), 0);
     }
 
     #[test]
-    fn commit_deterministic() {
+    fn commitment_opens_only_to_its_polynomial() {
         let poly = Polynomial::new(vec![1, 2, 3]);
-        let c1 = PolynomialCommitment::commit(&poly);
-        let c2 = PolynomialCommitment::commit(&poly);
-        assert_eq!(c1.hash, c2.hash);
-    }
-
-    #[test]
-    fn commit_different_polys() {
-        let p1 = Polynomial::new(vec![1, 2, 3]);
-        let p2 = Polynomial::new(vec![3, 2, 1]);
-        let c1 = PolynomialCommitment::commit(&p1);
-        let c2 = PolynomialCommitment::commit(&p2);
-        assert_ne!(c1.hash, c2.hash);
-    }
-
-    #[test]
-    fn eval_proof_verifies() {
-        let poly = Polynomial::new(vec![3, 2, 1]);
-        let comm = PolynomialCommitment::commit(&poly);
-        let y = poly.evaluate(5);
-        let proof = comm.create_eval_proof(5, y);
-        assert!(comm.verify_eval(&proof, &poly));
-    }
-
-    #[test]
-    fn eval_proof_wrong_y_fails() {
-        let poly = Polynomial::new(vec![3, 2, 1]);
-        let comm = PolynomialCommitment::commit(&poly);
-        let proof = comm.create_eval_proof(5, 999);
-        assert!(!comm.verify_eval(&proof, &poly));
+        let (c, salt) = PolynomialCommitment::commit(&poly).unwrap();
+        assert!(c.verify(&poly, &salt));
+        assert!(!c.verify(&Polynomial::new(vec![3, 2, 1]), &salt));
+        assert!(!c.verify(&Polynomial::new(vec![1, 2, 3, 0]), &salt));
+        assert!(!c.verify(&poly, &[0; 32]));
+        assert_ne!(PolynomialCommitment::commit(&poly).unwrap().0, c);
     }
 }

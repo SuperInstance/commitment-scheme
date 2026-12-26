@@ -8,6 +8,7 @@ use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
 use curve25519_dalek::scalar::Scalar;
 use curve25519_dalek::traits::Identity;
 use rand::rngs::OsRng;
+use sha2::{Digest, Sha512};
 
 /// Public parameters for the Pedersen commitment scheme.
 #[derive(Debug, Clone)]
@@ -19,19 +20,20 @@ pub struct PedersenParams {
 }
 
 impl PedersenParams {
-    /// Create default parameters using standard basepoint and a derived second generator.
+    /// The default parameters: the Ristretto basepoint, and a second
+    /// generator hashed to the curve, so that nobody knows its discrete
+    /// logarithm.
     pub fn default_params() -> Self {
-        let g = RISTRETTO_BASEPOINT_POINT;
-        // Derive H deterministically from G by hashing G's encoding
-        let g_bytes = g.compress().to_bytes();
-        let h_bytes = blake3::hash(&g_bytes);
-        // Convert hash to scalar and multiply by G to get H
-        let h_scalar = Scalar::from_bytes_mod_order(*h_bytes.as_bytes());
-        let h = h_scalar * g;
-        Self { g, h }
+        let mut bytes = [0u8; 64];
+        bytes.copy_from_slice(&Sha512::digest(b"si-commitment-scheme/pedersen/H/v1"));
+        Self {
+            g: RISTRETTO_BASEPOINT_POINT,
+            h: RistrettoPoint::from_uniform_bytes(&bytes),
+        }
     }
 
-    /// Create custom parameters with given generators.
+    /// Parameters with your own generators. Commitments bind only if nobody
+    /// knows the discrete logarithm of `h` to the base `g`.
     pub fn new(g: RistrettoPoint, h: RistrettoPoint) -> Self {
         Self { g, h }
     }
@@ -52,13 +54,20 @@ pub struct PedersenCommitment {
     pub compressed: CompressedRistretto,
 }
 
-/// Opening information for a Pedersen commitment.
-#[derive(Debug, Clone)]
+/// Opening information for a Pedersen commitment. Secret until revealed.
+#[derive(Clone)]
 pub struct PedersenOpening {
     /// The committed value.
     pub value: Scalar,
     /// The blinding factor.
     pub randomness: Scalar,
+}
+
+/// Does not print the secret values.
+impl std::fmt::Debug for PedersenOpening {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PedersenOpening { .. }")
+    }
 }
 
 impl PedersenCommitment {
@@ -91,7 +100,8 @@ impl PedersenCommitment {
         commitment: &PedersenCommitment,
     ) -> bool {
         let expected = opening.randomness * params.g + opening.value * params.h;
-        expected == commitment.point
+        // Point equality in curve25519-dalek runs in constant time.
+        expected == commitment.point && commitment.compressed == commitment.point.compress()
     }
 
     /// Create a commitment from a u64 value.
@@ -163,8 +173,11 @@ mod tests {
         let c_sum = c1.add(&c2);
         let combined_value = v1 + v2;
         let combined_randomness = o1.randomness + o2.randomness;
-        let expected =
-            PedersenCommitment::commit_with_randomness(&params, &combined_value, &combined_randomness);
+        let expected = PedersenCommitment::commit_with_randomness(
+            &params,
+            &combined_value,
+            &combined_randomness,
+        );
         assert_eq!(c_sum.point, expected.point);
     }
 
