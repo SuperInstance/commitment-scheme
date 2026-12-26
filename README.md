@@ -1,3 +1,5 @@
+**A teaching toy: it must not protect anything. Not audited.**
+
 # commitment-scheme
 
 Pedersen commitments, batch opening/verification, and a salted hash commitment

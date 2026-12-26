@@ -2,7 +2,7 @@
 name = "si-commitment-scheme"
 version = "0.2.0"
 edition = "2021"
-description = "Pedersen and salted hash commitments, for learning (not audited)"
+description = "A teaching toy that must not protect anything: Pedersen and salted hash commitments"
 license = "MIT"
 authors = ["SuperInstance"]
 repository = "https://github.com/SuperInstance/commitment-scheme"
