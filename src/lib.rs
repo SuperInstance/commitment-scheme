@@ -6,6 +6,7 @@
 //! Written for learning. It has not been audited. Do not protect real secrets
 //! with it.
 
+#![forbid(unsafe_code)]
 pub mod batch;
 pub mod pedersen;
 pub mod polynomial;
