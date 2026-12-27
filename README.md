@@ -17,9 +17,13 @@ Evaluation proofs for polynomials are **not supported**.
 
 ## Install
 
-```sh
-cargo add si-commitment-scheme curve25519-dalek@4
+```toml
+[dependencies]
+si-commitment-scheme = "0.2"
+curve25519-dalek = "4"
 ```
+
+Or `cargo add si-commitment-scheme curve25519-dalek@4`.
 
 ## Usage
 
@@ -37,6 +41,17 @@ let poly = Polynomial::new(vec![3, 2, 1]);
 let (sealed, salt) = PolynomialCommitment::commit(&poly).unwrap();
 assert!(sealed.verify(&poly, &salt));
 ```
+
+## Examples
+
+```sh
+cargo run --example basic
+cargo run --release --example thor_proving_ground
+```
+
+`basic` commits, opens, batch-verifies, adds commitments homomorphically, and
+seals a polynomial. `thor_proving_ground` is the scale harness whose measured
+output is recorded in [docs/THOR-PROVING-GROUND.md](docs/THOR-PROVING-GROUND.md).
 
 ## Version history
 

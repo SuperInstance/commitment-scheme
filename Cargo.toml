@@ -6,6 +6,7 @@ description = "A teaching toy that must not protect anything: Pedersen and salte
 license = "MIT"
 authors = ["SuperInstance"]
 repository = "https://github.com/SuperInstance/commitment-scheme"
+documentation = "https://docs.rs/si-commitment-scheme"
 keywords = ["commitment", "pedersen", "polynomial", "cryptography", "zero-knowledge"]
 categories = ["cryptography", "algorithms"]
 readme = "README.md"
