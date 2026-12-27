@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+Hardening release: version 0.2.0->0.2.1; README related-crates cross-links.
+
 ## 0.2.0
 
 Rewritten to the textbook construction. Commitments made by 0.1 do not open.

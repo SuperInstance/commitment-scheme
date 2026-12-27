@@ -57,6 +57,11 @@ output is recorded in [docs/THOR-PROVING-GROUND.md](docs/THOR-PROVING-GROUND.md)
 
 See [CHANGELOG.md](CHANGELOG.md). Releases: see crates.io.
 
+## Related crates
+
+- [si-homomorphic-hash](https://crates.io/crates/si-homomorphic-hash) — Teaching toy, must not protect anything: additive and multiset hashing over Ristretto
+- [si-zero-knowledge](https://crates.io/crates/si-zero-knowledge) — Teaching toy, must not protect anything: Schnorr and DLEQ proofs, sigma transcripts, Fiat-Shamir
+
 ## License
 
 MIT
